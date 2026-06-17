@@ -1,0 +1,6 @@
+build/
+*.oelf
+*.elf
+*.o
+.vscode/
+.DS_Store
