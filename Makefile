@@ -1,122 +1,71 @@
-# Makefile for Infinite Heaven PS4 GoldHEN Plugin
-# Target: CUSA05610 (MGSV: The Definitive Experience)
-
-TARGET       := ih_loader
-TARGET_PRX   := $(TARGET).prx
+TARGET       := ih_ps4
 TARGET_ELF   := $(TARGET).elf
 TARGET_OELF  := $(TARGET).oelf
+TARGET_PRX   := $(TARGET).prx
 
-# Dirs
 SOURCE_DIR   := source
 BUILD_DIR    := build
-COMMON_DIR   := common
+LUA_DIR      := $(SOURCE_DIR)/lua
 
-# Toolchain - configure these for your setup
-OO_PS4_TOOLCHAIN ?= $(CURDIR)/OpenOrbis-PS4-Toolchain
-GOLDHEN_SDK    ?= $(CURDIR)/GoldHEN_SDK
+OO_TOOLCHAIN ?= $(CURDIR)/OO_Toolchain_Prebuild
+OPENORBIS    ?= $(CURDIR)/OpenOrbis-PS4-Toolchain
+GOLDHEN_SDK  ?= $(CURDIR)/GoldHEN_Plugins_SDK
+CREATE_FSELF ?= $(OO_TOOLCHAIN)/bin/linux/create-fself
+CRTPRX       ?= $(GOLDHEN_SDK)/build/crtprx.o
 
-# Prefer create-fself from toolchain, fallback to local build
-CREATE_FSELF   ?= $(OO_PS4_TOOLCHAIN)/bin/linux/create-fself
-ifeq ($(wildcard $(CREATE_FSELF)),)
-    CREATE_FSELF := $(CURDIR)/create-fself/bin/create-fself
-endif
-
-# Tools
 CC  := clang
-CXX := clang++
 LD  := ld.lld
 
-# C flags
-CFLAGS   := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -c \
-            -isysroot $(OO_PS4_TOOLCHAIN) -isystem $(OO_PS4_TOOLCHAIN)/include \
-            -I$(GOLDHEN_SDK)/include -Iinclude -I$(COMMON_DIR) \
-            -D__FINAL__=1 -D__USE_PRINTF__ -Wall -O2
+CFLAGS   := --target=x86_64-pc-freebsd12-elf -ffreestanding -fPIC -c \
+            -isysroot $(OO_TOOLCHAIN) -isystem $(OO_TOOLCHAIN)/include \
+            -I$(OPENORBIS)/include \
+            -I$(GOLDHEN_SDK)/include \
+            -I$(LUA_DIR) \
+            -D__FINAL__=1 -Wall -O2
 
-# Link flags
-LDFLAGS  := -m elf_x86_64 -pie --export-dynamic \
-            --script $(OO_PS4_TOOLCHAIN)/link.x -e _init --eh-frame-hdr \
-            -L$(OO_PS4_TOOLCHAIN)/lib -L$(GOLDHEN_SDK) \
-            -lSceLibcInternal -lkernel -lGoldHEN_Hook -lSceSysmodule
+LDFLAGS  := -m elf_x86_64 -pie --script $(OO_TOOLCHAIN)/link.x -e _init --eh-frame-hdr \
+            -L$(OO_TOOLCHAIN)/lib \
+            -L$(GOLDHEN_SDK) \
+            -lSceLibcInternal -lkernel -lSceSysmodule \
+            $(GOLDHEN_SDK)/libGoldHEN_Hook.a \
+            --export-dynamic
 
-# Source files
-CFILES   := $(wildcard $(SOURCE_DIR)/*.c)
-CPPFILES := $(wildcard $(SOURCE_DIR)/*.cpp)
-OBJS     := $(patsubst $(SOURCE_DIR)/%.c, $(BUILD_DIR)/%.o, $(CFILES)) \
-            $(patsubst $(SOURCE_DIR)/%.cpp, $(BUILD_DIR)/%.o, $(CPPFILES))
+# Lua 5.1.5 core files (each defines LUA_CORE itself)
+LUA_SRCS := $(LUA_DIR)/lapi.c $(LUA_DIR)/lcode.c $(LUA_DIR)/ldebug.c \
+            $(LUA_DIR)/ldo.c $(LUA_DIR)/ldump.c $(LUA_DIR)/lfunc.c \
+            $(LUA_DIR)/lgc.c $(LUA_DIR)/llex.c $(LUA_DIR)/lmem.c \
+            $(LUA_DIR)/lobject.c $(LUA_DIR)/lopcodes.c $(LUA_DIR)/lparser.c \
+            $(LUA_DIR)/lstate.c $(LUA_DIR)/lstring.c $(LUA_DIR)/ltable.c \
+            $(LUA_DIR)/ltm.c $(LUA_DIR)/lundump.c $(LUA_DIR)/lvm.c \
+            $(LUA_DIR)/lzio.c $(LUA_DIR)/lauxlib.c
 
-# CRT from GoldHEN SDK
-CRT_O    := $(GOLDHEN_SDK)/build/crtprx.o
+LUA_OBJS := $(patsubst $(LUA_DIR)/%.c,$(BUILD_DIR)/%.o,$(LUA_SRCS))
 
-# Check if create-fself exists
-HAVE_FSELF := $(shell command -v $(CREATE_FSELF) 2>/dev/null)
+APP_OBJS := $(BUILD_DIR)/main.o
 
-.PHONY: all clean toolchain create-fself
+ALL_OBJS := $(APP_OBJS) $(LUA_OBJS)
 
-all: check-env $(BUILD_DIR) $(TARGET_PRX)
-
-check-env:
-	@if [ ! -d "$(OO_PS4_TOOLCHAIN)" ]; then \
-		echo "ERROR: OpenOrbis Toolchain not found at $(OO_PS4_TOOLCHAIN)"; \
-		echo "Run: git clone https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain.git"; \
-		exit 1; \
-	fi
-	@if [ ! -d "$(GOLDHEN_SDK)" ]; then \
-		echo "ERROR: GoldHEN SDK not found at $(GOLDHEN_SDK)"; \
-		echo "Run: git clone https://github.com/GoldHEN/GoldHEN.git GoldHEN_SDK && cd GoldHEN_SDK && make"; \
-		exit 1; \
-	fi
-	@if [ ! -f "$(CRT_O)" ]; then \
-		echo "CRT not found, building GoldHEN SDK..."; \
-		cd "$(GOLDHEN_SDK)" && make; \
-	fi
-	@echo "Using toolchain: $(OO_PS4_TOOLCHAIN)"
-	@echo "Using GoldHEN SDK: $(GOLDHEN_SDK)"
-	@echo "Using create-fself: $(CREATE_FSELF)"
-
-$(BUILD_DIR):
-	mkdir -p $(BUILD_DIR)
-
-$(BUILD_DIR)/%.o: $(SOURCE_DIR)/%.c
-	$(CC) $(CFLAGS) -o $@ $<
-
-$(BUILD_DIR)/%.o: $(SOURCE_DIR)/%.cpp
-	$(CXX) $(CFLAGS) -o $@ $<
-
-$(TARGET_ELF): $(OBJS)
-	$(LD) $(CRT_O) $(OBJS) -o $(BUILD_DIR)/$(TARGET_ELF) $(LDFLAGS)
-
-$(TARGET_OELF): $(TARGET_ELF)
-	OO_PS4_TOOLCHAIN=$(OO_PS4_TOOLCHAIN) \
-	$(CREATE_FSELF) \
+all: $(BUILD_DIR)
+	@echo "=== Compiling Lua 5.1.5 ==="
+	$(MAKE) $(LUA_OBJS)
+	@echo "=== Compiling main ==="
+	$(CC) $(CFLAGS) -o $(BUILD_DIR)/main.o $(SOURCE_DIR)/main.c
+	@echo "=== Linking ==="
+	$(LD) $(CRTPRX) $(ALL_OBJS) -o $(BUILD_DIR)/$(TARGET_ELF) $(LDFLAGS)
+	@echo "=== Creating PRX (SELF) ==="
+	OO_PS4_TOOLCHAIN=$(OO_TOOLCHAIN) $(CREATE_FSELF) \
 		-in=$(BUILD_DIR)/$(TARGET_ELF) \
 		-out=$(BUILD_DIR)/$(TARGET_OELF) \
 		--lib=$(BUILD_DIR)/$(TARGET_PRX) \
 		--paid=0x3800000000000011
-
-$(TARGET_PRX): $(TARGET_OELF)
 	@echo ""
-	@echo "=== Build Complete ==="
 	@ls -la $(BUILD_DIR)/$(TARGET_PRX)
-	@echo "=== Plugin ready for PS4 ==="
 
-# Download and setup toolchain
-toolchain:
-	@echo "Downloading OpenOrbis Toolchain..."
-	git clone --depth=1 https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain.git
-	@echo "Downloading GoldHEN SDK..."
-	git clone --depth=1 https://github.com/GoldHEN/GoldHEN.git GoldHEN_SDK
-	cd GoldHEN_SDK && make
-	@echo "Toolchain setup complete!"
+$(BUILD_DIR)/%.o: $(LUA_DIR)/%.c
+	$(CC) $(CFLAGS) -o $@ $<
 
-# Build create-fself from source
-create-fself:
-	@echo "Building create-fself from source..."
-	git clone --depth=1 https://github.com/OpenOrbis/create-fself.git
-	cd create-fself && go build -o bin/create-fself ./cmd/create-fself/
-	@echo "create-fself built at create-fself/bin/create-fself"
+$(BUILD_DIR):
+	mkdir -p $(BUILD_DIR)
 
 clean:
 	rm -rf $(BUILD_DIR)
-
-distclean: clean
-	rm -rf OpenOrbis-PS4-Toolchain GoldHEN_SDK create-fself

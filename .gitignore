@@ -4,3 +4,9 @@ build/
 *.o
 .vscode/
 .DS_Store
+OO_Toolchain_Prebuild/
+OpenOrbis-PS4-Toolchain/
+GoldHEN_Plugins_SDK/
+GoldHEN_SDK/
+create-fself/
+logger_build/
